@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#120a0d">
+<title>Redline</title>
+<style>
+:root{color-scheme:dark;--bg:#120a0d;--card:#1f1116;--red:#e5233f;--wine:#5c0f1d;--text:#f6ecee;--dim:#a98d93}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,sans-serif}
+#home{max-width:640px;margin:auto;padding:calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 24px)}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:28px;font-style:italic;font-weight:900}
+.stripes{height:14px;margin:12px 0 20px;background:linear-gradient(var(--red) 0 6px,transparent 6px 8px,var(--wine) 8px 12px,transparent 12px)}
+button,.add{font:inherit;color:inherit;border:0;background:var(--card);border-radius:8px;padding:10px 16px;cursor:pointer}
+.add{background:var(--red);font-weight:700}
+:focus-visible,.add:focus-within{outline:2px solid #fff}
+input{position:absolute;opacity:0;width:1px;height:1px}
+li{display:flex;gap:8px;margin-bottom:8px;list-style:none}
+ul{padding:0}
+.play{flex:1;min-width:0;text-align:left;border-left:6px solid var(--red);overflow-wrap:anywhere}
+small{display:block;color:var(--dim)}
+.del{color:var(--dim)}
+#msg{color:var(--dim)}
+#stage{display:none;height:100%;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);flex-direction:column}
+#bar{display:flex;border-bottom:4px solid var(--red);padding:4px 8px}
+#wrap{flex:1;min-height:0}
+body.playing #home{display:none}
+body.playing #stage{display:flex}
+</style>
+</head>
+<body>
+<main id="home">
+  <header><h1>Redline</h1><label class="add">Add game<input id="file" type="file" multiple></label></header>
+  <div class="stripes"></div>
+  <p id="msg" role="status"></p>
+  <ul id="list"></ul>
+</main>
+<section id="stage">
+  <div id="bar"><button id="back">Library</button></div>
+  <div id="wrap"><div id="game"></div></div>
+</section>
+<script>
+const CORES={gb:['gb','Game Boy'],gbc:['gb','Game Boy Color'],gba:['gba','Game Boy Advance'],nds:['nds','Nintendo DS']};
+const $=id=>document.getElementById(id);
+const ext=n=>n.split('.').pop().toLowerCase();
+let db;
+
+function open(){return new Promise((ok,no)=>{
+  const r=indexedDB.open('redline',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('roms');
+  r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);
+});}
+function run(mode,fn){return new Promise((ok,no)=>{
+  const t=db.transaction('roms',mode),r=fn(t.objectStore('roms'));
+  t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error);
+});}
+
+async function render(){
+  const names=await run('readonly',s=>s.getAllKeys());
+  $('list').replaceChildren(...names.map(name=>{
+    const li=document.createElement('li'),play=document.createElement('button'),del=document.createElement('button'),sys=document.createElement('small');
+    play.className='play';play.textContent=name.replace(/\.[^.]+$/,'');
+    sys.textContent=CORES[ext(name)][1];play.append(sys);
+    play.onclick=()=>start(name);
+    del.className='del';del.textContent='Remove';
+    let armed=false;
+    del.onclick=async()=>{
+      if(!armed){armed=true;del.textContent='Tap to confirm';return;}
+      await run('readwrite',s=>s.delete(name));render();
+    };
+    li.append(play,del);return li;
+  }));
+  if(!names.length)$('msg').textContent='Add a .gb, .gbc, .gba or .nds file to start.';
+}
+
+$('file').onchange=async e=>{
+  $('msg').textContent='';
+  try{
+    for(const f of e.target.files){
+      if(!CORES[ext(f.name)]){$('msg').textContent=f.name+' isn’t supported. Unzip it first if it’s a .zip.';continue;}
+      await run('readwrite',s=>s.put(f,f.name));
+    }
+  }catch{$('msg').textContent='Couldn’t save the game. Free up storage and try again.';}
+  e.target.value='';render();
+};
+
+async function start(name){
+  const blob=await run('readonly',s=>s.get(name));
+  document.body.classList.add('playing');
+  Object.assign(window,{
+    EJS_player:'#game',
+    EJS_core:CORES[ext(name)][0],
+    EJS_gameUrl:new File([blob],name),
+    EJS_gameName:name.replace(/\.[^.]+$/,''),
+    EJS_pathtodata:'https://cdn.emulatorjs.org/stable/data/',
+    EJS_color:'#e5233f',
+    EJS_backgroundColor:'#120a0d',
+    EJS_startOnLoaded:true,
+    EJS_defaultOptions:{'ff-ratio':'3.0'},
+    EJS_Buttons:{screenRecord:false,cacheManager:false,netplay:false}
+  });
+  const s=document.createElement('script');
+  s.src=EJS_pathtodata+'loader.js';
+  s.onerror=()=>{alert('Couldn’t load the emulator. Check your connection.');location.reload();};
+  document.body.append(s);
+}
+// Reloading is the clean way to shut a core down.
+$('back').onclick=()=>{if(confirm('Leave the game? Save first.'))location.reload();};
+
+open().then(d=>{db=d;navigator.storage?.persist?.();return render();})
+  .catch(()=>$('msg').textContent='Storage is blocked. Turn off private browsing and reload.');
+</script>
+</body>
+</html>
